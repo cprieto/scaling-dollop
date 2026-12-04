@@ -1,4 +1,4 @@
 mod header;
-mod row;
+mod rows;
 
 pub mod reader;
