@@ -104,8 +104,7 @@ impl<R: Read + Seek> DbfReader<R> {
 mod tests {
     use crate::dbf::header::DbfVersion;
     use crate::dbf::reader::DbfReader;
-    use crate::dbf::rows::Value;
-    use crate::sample_file;
+    use crate::{sample_file, Value};
     use time::{Date, Month};
 
     #[test]

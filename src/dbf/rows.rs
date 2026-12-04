@@ -7,22 +7,7 @@ use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::str::FromStr;
 use std::sync::Arc;
 use time::{Date, Month, PrimitiveDateTime, Time};
-
-/// A value contained in a field for a row
-#[derive(PartialEq, Debug)]
-pub enum Value {
-    Character(String),
-    Numeric(Decimal),
-    Float(f64),
-    Date(time::Date),
-    Logical(bool),
-    Memo(String),
-    Integer(i32),
-    Currency(Decimal),
-    DateTime(time::PrimitiveDateTime),
-    Double(f64),
-    Null,
-}
+use crate::Value;
 
 /// Represent a row in a DBF file
 pub struct Row {
