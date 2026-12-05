@@ -1,4 +1,5 @@
-use crate::dbf::header::{Field, FieldType};
+use crate::Value;
+use crate::dbf::field::{Field, FieldType};
 use crate::errors::Error;
 use crate::errors::Error::{Fieldvalue, NotSupported};
 use byteorder::{LittleEndian, ReadBytesExt};
@@ -7,7 +8,6 @@ use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::str::FromStr;
 use std::sync::Arc;
 use time::{Date, Month, PrimitiveDateTime, Time};
-use crate::Value;
 
 /// Represent a row in a DBF file
 pub struct Row {
@@ -218,8 +218,10 @@ impl<'a, R: Read + Seek> Iterator for Rows<'a, R> {
 
 #[cfg(test)]
 mod tests {
-    use crate::dbf::header::{Field, FieldType};
-    use crate::dbf::rows::{Row, Value};
+    use crate::dbf::{
+        field::{Field, FieldType},
+        rows::{Row, Value},
+    };
     use rust_decimal::Decimal;
     use rust_decimal::prelude::FromPrimitive;
     use std::str::FromStr;

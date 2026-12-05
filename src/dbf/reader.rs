@@ -1,11 +1,10 @@
-use crate::dbf::header::{DbfVersion, Field, Header};
+use crate::dbf::field::Field;
+use crate::dbf::header::Header;
 use crate::dbf::rows::Rows;
 use crate::errors::Error;
-use crate::errors::Error::FileFormat;
-use byteorder::{LittleEndian, ReadBytesExt};
+use byteorder::ReadBytesExt;
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
-use time::{Date, Month};
 
 /// A DBF table reader
 /// used to get fields and rows from a DBF
@@ -21,32 +20,14 @@ const FIELD_SIZE: u64 = 32;
 impl<R: Read + Seek> DbfReader<R> {
     /// Creates a DBF parser from a reader
     pub fn from_reader(mut reader: R) -> Result<Self, Error> {
-        reader.seek(SeekFrom::Start(0))?;
-        let version = reader.read_u8()?;
-        let version = DbfVersion::from_repr(version)
-            .ok_or(FileFormat(format!("invalid file version: {version}")))?;
-
-        let year = reader.read_u8()?;
-        let year = 1900 + (year as i32);
-
-        let month = reader.read_u8()?;
-        let month = Month::try_from(month)
-            .map_err(|_| FileFormat(format!("invalid month in file header: {month}")))?;
-
-        let day = reader.read_u8()?;
-
-        let last_update = Date::from_calendar_date(year, month, day)
-            .map_err(|_| FileFormat(format!("invalid date in header: {year}.{month}.{day}")))?;
-
-        let num_records = reader.read_u32::<LittleEndian>()?;
-
-        let record_start = reader.read_u16::<LittleEndian>()?;
-
-        let record_length = reader.read_u16::<LittleEndian>()?;
+        let header = Header::new(&mut reader)?;
 
         let mut fields = Vec::new();
         let mut loc = 0;
         let mut offset = 1;
+
+        reader.seek(SeekFrom::Start(32))?;
+
         loop {
             let pos = FIELD_START + FIELD_SIZE * loc;
             reader.seek(SeekFrom::Start(pos))?;
@@ -64,14 +45,6 @@ impl<R: Read + Seek> DbfReader<R> {
 
             loc += 1;
         }
-
-        let header = Header {
-            version,
-            last_update,
-            num_records,
-            record_start,
-            record_length,
-        };
 
         Ok(Self {
             reader,
@@ -104,7 +77,7 @@ impl<R: Read + Seek> DbfReader<R> {
 mod tests {
     use crate::dbf::header::DbfVersion;
     use crate::dbf::reader::DbfReader;
-    use crate::{sample_file, Value};
+    use crate::{Value, sample_file};
     use time::{Date, Month};
 
     #[test]

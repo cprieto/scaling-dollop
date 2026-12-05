@@ -1,10 +1,11 @@
 use byteorder::ReadBytesExt;
 use std::io::{ErrorKind, Read, Result as IOResult};
 
-mod value;
 pub mod dbf;
+mod encoding;
 pub mod errors;
 pub mod memo;
+mod value;
 
 pub use value::Value;
 
