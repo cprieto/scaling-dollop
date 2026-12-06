@@ -1,5 +1,6 @@
 use crate::dbf::field::Field;
 use crate::dbf::header::Header;
+use crate::dbf::record::Record;
 use crate::dbf::rows::Rows;
 use crate::errors::Error;
 use byteorder::ReadBytesExt;
@@ -11,7 +12,7 @@ use std::sync::Arc;
 pub struct DbfReader<R: Read + Seek> {
     reader: R,
     header: Header,
-    fields: Arc<Vec<Field>>,
+    fields: Arc<[Field]>,
 }
 
 const FIELD_START: u64 = 32;
@@ -49,7 +50,7 @@ impl<R: Read + Seek> DbfReader<R> {
         Ok(Self {
             reader,
             header,
-            fields: Arc::new(fields),
+            fields: fields.into(),
         })
     }
 
@@ -58,26 +59,46 @@ impl<R: Read + Seek> DbfReader<R> {
         &self.fields
     }
 
-    /// Returns iterator to rows in the DBF table
-    /// this includes deleted rows
-    /// only one iterator at a time!
-    #[must_use]
-    pub fn rows(&mut self) -> Rows<'_, R> {
-        Rows::new(
-            &mut self.reader,
-            self.header.record_length,
-            self.header.record_start,
-            self.header.num_records,
-            Arc::clone(&self.fields),
-        )
+    /// Returns a given record from the DBF file
+    pub fn read_record(&mut self, number: u32) -> Result<Record, Error> {
+        if number > self.header.num_records || number == 0 {
+            return Err(Error::RecordNotFound(number));
+        }
+
+        let start_offset = u64::from(self.header.record_start);
+
+        // in xBase records start at 1 not 0
+        let pos = u64::from(number - 1);
+        let offset = start_offset + u64::from(self.header.record_length) * pos;
+
+        // time to go to the record we want
+        if let Err(err) = self.reader.seek(SeekFrom::Start(offset)) {
+            return Err(err.into());
+        }
+
+        let mut data = vec![0u8; self.header.record_length as usize];
+        if let Err(err) = self.reader.read_exact(&mut data) {
+            return Err(err.into());
+        }
+
+        Ok(Record {
+            number,
+            fields: self.fields.clone(),
+            data,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use crate::dbf::header::DbfVersion;
     use crate::dbf::reader::DbfReader;
+    use crate::errors::Error;
     use crate::{Value, sample_file};
+    use anyhow::Context;
+    use rust_decimal::Decimal;
     use time::{Date, Month};
 
     #[test]
@@ -200,40 +221,85 @@ mod tests {
     }
 
     #[test]
-    fn read_rows_dbf() -> anyhow::Result<()> {
-        let mut reader = sample_file("db3.dbf")?;
-        let mut dbf = DbfReader::from_reader(&mut reader)?;
+    fn random_record_access() -> anyhow::Result<()> {
+        let mut data = vec![0u8; 32];
 
-        let mut rows = dbf.rows();
-        // we can read two rows
-        let row = rows.next();
-        assert!(matches!(row, Some(Ok(_))));
+        // DBF header
+        data[0] = 0x03;
+        data[1..4].copy_from_slice(&[126, 12, 6]);
+        data[4..8].copy_from_slice(&3u32.to_le_bytes());
+        data[8..10].copy_from_slice(&97u16.to_le_bytes());
+        data[10..12].copy_from_slice(&14u16.to_le_bytes());
 
-        let row = rows.next();
-        assert!(matches!(row, Some(Ok(_))));
+        // NAME C(10)
+        let mut field = [0u8; 32];
+        field[..4].copy_from_slice(b"NAME");
+        field[11] = b'C';
+        field[16] = 10;
+        data.extend_from_slice(&field);
 
-        // let's restart and grab all rows
-        let mut records = vec![];
-        for item in dbf.rows() {
-            let item = item?;
-            let value = item.get("NAME")?;
+        // AGE N(3, 0)
+        let mut field = [0u8; 32];
+        field[..3].copy_from_slice(b"AGE");
+        field[11] = b'N';
+        field[16] = 3;
+        data.extend_from_slice(&field);
 
-            records.push(value);
+        // Header terminator
+        data.push(0x0d);
+
+        // Records
+        data.extend_from_slice(b" Alice      32");
+        data.extend_from_slice(b"*Bob        45");
+        data.extend_from_slice(b" Charlie    28");
+
+        // End of file
+        data.push(0x1a);
+
+        assert_eq!(b" Alice      32".len(), 14);
+        assert_eq!(b"*Bob        45".len(), 14);
+        assert_eq!(b" Charlie    28".len(), 14);
+
+        assert_eq!(data.len(), 97 + 3 * 14 + 1);
+
+        let mut reader =
+            DbfReader::from_reader(Cursor::new(data)).context("Constructing reader")?;
+
+        let third = reader.read_record(3).context("Reading record 3")?;
+
+        let first = reader.read_record(1).context("Reading record 1")?;
+
+        let second = reader.read_record(2).context("Reading record 2")?;
+
+        assert!(!first.is_deleted());
+        assert!(second.is_deleted());
+        assert!(!third.is_deleted());
+
+        for (record, name, age) in [
+            (first, "Alice", 32),
+            (second, "Bob", 45),
+            (third, "Charlie", 28),
+        ] {
+            assert!(matches!(
+                record.get("NAME")?,
+                Value::Character(v) if v == name
+            ));
+
+            assert!(matches!(
+                record.get("AGE")?,
+                Value::Numeric(v) if v == Decimal::new(age, 0)
+            ));
         }
 
-        let expected = vec![
-            Value::Character("Widget Pro".to_string()),
-            Value::Character("Gadget Mini".to_string()),
-            Value::Character("Thingamajig".to_string()),
-            Value::Character("Doohickey XL".to_string()),
-            Value::Character("Sprocket S".to_string()),
-            Value::Character("Old Product".to_string()),
-            Value::Character("Broken Item".to_string()),
-            // At the end of this file, there is an empty record
-            Value::Null,
-        ];
+        assert!(matches!(
+            reader.read_record(0),
+            Err(Error::RecordNotFound(0))
+        ));
 
-        assert_eq!(expected, records);
+        assert!(matches!(
+            reader.read_record(4),
+            Err(Error::RecordNotFound(4))
+        ));
 
         Ok(())
     }

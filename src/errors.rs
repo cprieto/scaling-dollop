@@ -15,4 +15,6 @@ pub enum Error {
     NotSupported,
     #[error("invalid value for field: {0}")]
     Fieldvalue(String),
+    #[error("record not found: {0}")]
+    RecordNotFound(u32),
 }
